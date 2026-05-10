@@ -1,5 +1,6 @@
 use std::io;
 
+use cargo_lens::dependency_tree;
 use color_eyre::eyre::{Result, eyre};
 use crossterm::{
     event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode},
@@ -9,7 +10,7 @@ use crossterm::{
 use ratatui::{
     Terminal,
     backend::{Backend, CrosstermBackend},
-    widgets::{Block, Borders},
+    widgets::{Block, Borders, List, ListItem},
 };
 
 fn main() -> Result<()> {
@@ -54,10 +55,26 @@ fn run_app<B: Backend>(terminal: &mut Terminal<B>) -> Result<()> {
             .draw(|f| {
                 // closure with frame
                 let size = f.area(); // full terminal size
-                // block widget
-                let block = Block::default().title("Cargo-Lens").borders(Borders::ALL);
-                // using the frame render the block widget
-                f.render_widget(block, size);
+                let lock_file = dependency_tree::parse_lockfile("Cargo.lock")
+                    .expect("Expecting to get the lockfile");
+                // println!("{:?}", &lock_file);
+                let dep_node = dependency_tree::build_dependency_tree(&lock_file, "cargo-lens");
+                if let Some(node) = dep_node {
+                    let lines = dependency_tree::dependency_tree_to_lines(&node, 0);
+                    // println!("{:?}", &dep_node);
+                    let list_items: Vec<ListItem> = lines
+                        .iter()
+                        .map(|line| ListItem::new(line.clone()))
+                        .collect();
+                    let list = List::new(list_items);
+                    // using the frame render the list widget
+                    f.render_widget(list, size);
+                } else {
+                    // block widget
+                    let block = Block::default().title("Cargo-Lens").borders(Borders::ALL);
+                    // using the frame render the block widget
+                    f.render_widget(block, size);
+                }
             })
             .map_err(|err| eyre!("{}", err))?;
 
