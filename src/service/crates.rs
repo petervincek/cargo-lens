@@ -1,6 +1,11 @@
+use std::{collections::HashMap, sync::Arc};
+
 use serde::Deserialize;
-use tokio::{sync::mpsc::Sender, task::JoinHandle};
-use tracing::error;
+use tokio::{
+    sync::{RwLock, mpsc::Sender},
+    task::JoinHandle,
+};
+use tracing::{debug, error};
 
 use crate::app::AppEvent;
 
@@ -74,6 +79,7 @@ pub enum CratesError {
 pub struct Crates {
     sender: Sender<AppEvent>,
     base_url: String,
+    cache: Arc<RwLock<HashMap<(String, String), CrateFetchedData>>>,
 }
 
 impl Crates {
@@ -85,13 +91,18 @@ impl Crates {
         Self {
             sender,
             base_url: String::from("https://crates.io/api/v1/crates"),
+            cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
     /// creates instance of the `Crates` service mainly for the purpose of testing
     /// with a provided `base_url`
     pub fn with_base_url(sender: Sender<AppEvent>, base_url: String) -> Self {
-        Self { sender, base_url }
+        Self {
+            sender,
+            base_url,
+            cache: Arc::new(RwLock::new(HashMap::new())),
+        }
     }
 
     /// fetches the dependency from crates.io APIs based on provided `dep_name` and `dep_version`
@@ -102,77 +113,98 @@ impl Crates {
         let url = format!("{}/{}", self.base_url, dep_name);
         let dep_name = dep_name.to_string();
         let dep_version = dep_version.to_string();
-        let join_handle = tokio::spawn(async move {
-            let client = reqwest::Client::new();
-            let result = client
-                .get(&url)
-                .header("User-Agent", "cargo-lens")
-                .send()
-                .await;
+        let cache = self.cache.clone();
 
-            match result {
-                Ok(response) => {
-                    // try to deserialize the json response
-                    let json_result = response.json::<CrateResponse>().await;
-                    match json_result {
-                        Ok(crate_response) => {
-                            // in this case we successfully deserialized the json data
-                            // send it though sender to the channel
-                            if let Err(send_error) = sender
-                                .send(AppEvent::CrateFetched(Ok(CrateFetchedData::new(
+        let join_handle = tokio::spawn(async move {
+            // first check the cache
+            let cache_key = (dep_name.clone(), dep_version.clone());
+            // read lock to the cache, it will wait just in case there is write lock present
+            // at this time
+            if let Some(data) = cache.read().await.get(&cache_key) {
+                debug!("serving data from cache for key: {:?}", cache_key);
+                if let Err(send_error) = sender.send(AppEvent::CrateFetched(Ok(data.clone()))).await
+                {
+                    error!(
+                        "unable to send crate info back to the async channel while fetching: '{}', error: {:?}",
+                        dep_name.clone(),
+                        send_error
+                    );
+                }
+            } else {
+                let client = reqwest::Client::new();
+                let result = client
+                    .get(&url)
+                    .header("User-Agent", "cargo-lens")
+                    .send()
+                    .await;
+
+                match result {
+                    Ok(response) => {
+                        // try to deserialize the json response
+                        let json_result = response.json::<CrateResponse>().await;
+                        match json_result {
+                            Ok(crate_response) => {
+                                let fetched_data = CrateFetchedData::new(
                                     crate_response,
                                     dep_name.clone(),
                                     dep_version,
-                                ))))
-                                .await
-                            {
-                                error!(
-                                    "unable to send crate info back to the async channel while fetching: '{}', error: {:?}",
-                                    dep_name.clone(),
-                                    send_error
                                 );
+                                // in this case we successfully deserialized the json data
+                                // send it though sender to the channel
+                                if let Err(send_error) = sender
+                                    .send(AppEvent::CrateFetched(Ok(fetched_data.clone())))
+                                    .await
+                                {
+                                    error!(
+                                        "unable to send crate info back to the async channel while fetching: '{}', error: {:?}",
+                                        dep_name.clone(),
+                                        send_error
+                                    );
+                                }
+                                // cache the response
+                                cache.write().await.insert(cache_key, fetched_data);
                             }
-                        }
-                        Err(err) => {
-                            // in this case we weren't able to deserialize the json data
-                            // send the error though sender to the channel
-                            error!(
-                                "JSON error while fetching: '{}', error: {:?}",
-                                dep_name, err
-                            );
-                            let send_result = sender
-                                .send(AppEvent::CrateFetched(Err(CratesError::Json(format!(
-                                    "JSON error: {}",
-                                    err
-                                )))))
-                                .await;
-                            if let Err(send_error) = send_result {
+                            Err(err) => {
+                                // in this case we weren't able to deserialize the json data
+                                // send the error though sender to the channel
                                 error!(
-                                    "unable to send JSON error back to the async channel while fetching: '{}', error: {:?}",
-                                    dep_name, send_error
+                                    "JSON error while fetching: '{}', error: {:?}",
+                                    dep_name, err
                                 );
+                                let send_result = sender
+                                    .send(AppEvent::CrateFetched(Err(CratesError::Json(format!(
+                                        "JSON error: {}",
+                                        err
+                                    )))))
+                                    .await;
+                                if let Err(send_error) = send_result {
+                                    error!(
+                                        "unable to send JSON error back to the async channel while fetching: '{}', error: {:?}",
+                                        dep_name, send_error
+                                    );
+                                }
                             }
                         }
                     }
-                }
-                Err(err) => {
-                    // in this case we weren't able to make successful HTTP call to the service API
-                    // send the error though sender to the channel
-                    error!(
-                        "HTTP error while fetching: '{}', error: {:?}",
-                        dep_name, err
-                    );
-                    let send_result = sender
-                        .send(AppEvent::CrateFetched(Err(CratesError::Http(format!(
-                            "HTTP error: {}",
-                            err
-                        )))))
-                        .await;
-                    if let Err(send_error) = send_result {
+                    Err(err) => {
+                        // in this case we weren't able to make successful HTTP call to the service API
+                        // send the error though sender to the channel
                         error!(
-                            "unable to send HTTP error back to the async channel while fetching: '{}', error: {:?}",
-                            dep_name, send_error
+                            "HTTP error while fetching: '{}', error: {:?}",
+                            dep_name, err
                         );
+                        let send_result = sender
+                            .send(AppEvent::CrateFetched(Err(CratesError::Http(format!(
+                                "HTTP error: {}",
+                                err
+                            )))))
+                            .await;
+                        if let Err(send_error) = send_result {
+                            error!(
+                                "unable to send HTTP error back to the async channel while fetching: '{}', error: {:?}",
+                                dep_name, send_error
+                            );
+                        }
                     }
                 }
             }
@@ -292,5 +324,62 @@ mod tests {
         }
 
         mock.assert();
+    }
+
+    /// Tests that the cache is hit and prevents duplicate network calls.
+    #[tokio::test]
+    async fn test_fetch_dependency_cache_hit() {
+        use httpmock::Method::GET;
+        use httpmock::MockServer;
+        use std::time::Duration;
+        use tokio::sync::mpsc;
+        use tokio::time::timeout;
+
+        // Start a local mock server
+        let server = MockServer::start();
+
+        // Mock the crates.io API endpoint
+        let mock = server.mock(|when, then| {
+            when.method(GET).path("/foo");
+            then.status(200)
+                .header("content-type", "application/json")
+                .json_body_obj(&serde_json::json!({
+                    "crate": {
+                        "id": "foo",
+                        "name": "foo",
+                        "keywords": ["bar"],
+                        "categories": ["baz"],
+                        "max_stable_version": "1.0.0",
+                        "description": "desc",
+                        "homepage": "https://homepage",
+                        "documentation": "https://docs",
+                        "repository": "https://repo"
+                    },
+                    "versions": [
+                        { "id": 1, "num": "1.0.0" }
+                    ]
+                }));
+        });
+
+        let (tx, mut rx) = mpsc::channel(2);
+        let crates = Crates::with_base_url(tx, server.url(""));
+
+        // First fetch: should hit the mock server
+        crates.fetch_dependency("foo", "1.0.0").await.unwrap();
+        let data1 = timeout(Duration::from_secs(2), rx.recv()).await.unwrap();
+        assert!(matches!(data1, Some(AppEvent::CrateFetched(Ok(_)))));
+        // The mock should have been hit once
+        assert_eq!(mock.calls(), 1);
+
+        // Second fetch: should hit the cache, not the mock server
+        crates.fetch_dependency("foo", "1.0.0").await.unwrap();
+        let data2 = timeout(Duration::from_secs(2), rx.recv()).await.unwrap();
+        assert!(matches!(data2, Some(AppEvent::CrateFetched(Ok(_)))));
+        // The mock should still only have been hit once
+        assert_eq!(
+            mock.calls(),
+            1,
+            "Second fetch should be served from cache, not network"
+        );
     }
 }
