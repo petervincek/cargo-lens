@@ -4,32 +4,39 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph, Widget},
 };
 
-/// `Header` struct base with internal state
+/// The `Header` struct represents the TUI header component, displaying a title at the top of the UI.
 #[derive(Debug, Clone)]
 pub struct Header {
     title: String,
 }
 
 impl Header {
-    /// creates new `Header` component/widget
+    /// Creates a new `Header` component/widget with the given title.
+    ///
+    /// # Arguments
+    /// * `title` - The title text to display in the header.
     pub fn new(title: String) -> Self {
         Self { title }
     }
 
-    /// updates the `title`, inner state of component/widget
+    /// Updates the `title`, the inner state of the component/widget.
+    ///
+    /// # Arguments
+    /// * `title` - The new title text to set.
     pub fn set_title(&mut self, title: String) {
         self.title = title;
     }
 }
 
-impl Widget for Header {
-    /// renders the UI(visual interpretation) for `Header` component/widget
+impl Widget for &Header {
+    /// Renders the UI (visual interpretation) for the `Header` component/widget.
+    /// Displays the title in bold red with a bottom border.
     fn render(self, area: Rect, buf: &mut ratatui::prelude::Buffer)
     where
         Self: Sized,
     {
         // create the header as a Paragraph widget
-        let header = Paragraph::new(self.title)
+        let header = Paragraph::new(self.title.clone())
             .style(Style::new().red().bold())
             .block(Block::default().borders(Borders::BOTTOM));
         header.render(area, buf);

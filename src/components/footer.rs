@@ -4,32 +4,39 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph, Widget},
 };
 
-/// `Footer` struct base with internal state
+/// The `Footer` struct represents the TUI footer component, displaying a message at the bottom of the UI.
 #[derive(Debug, Clone)]
 pub struct Footer {
     message: String,
 }
 
 impl Footer {
-    /// creates new `Footer` component/widget
+    /// Creates a new `Footer` component/widget with the given message.
+    ///
+    /// # Arguments
+    /// * `message` - The message text to display in the footer.
     pub fn new(message: String) -> Self {
         Self { message }
     }
 
-    /// updates the `message`, inner state of component/widget
+    /// Updates the `message`, the inner state of the component/widget.
+    ///
+    /// # Arguments
+    /// * `message` - The new message text to set.
     pub fn set_message(&mut self, message: String) {
         self.message = message;
     }
 }
 
-impl Widget for Footer {
-    /// renders the UI(visual interpretation) for `Header` component/widget
+impl Widget for &Footer {
+    /// Renders the UI (visual interpretation) for the `Footer` component/widget.
+    /// Displays the message in yellow with a top border.
     fn render(self, area: Rect, buf: &mut ratatui::prelude::Buffer)
     where
         Self: Sized,
     {
         // create a footer as Paragraph widget
-        let footer = Paragraph::new(self.message)
+        let footer = Paragraph::new(self.message.clone())
             .style(Style::default().fg(Color::Yellow))
             .block(Block::default().borders(Borders::TOP));
         footer.render(area, buf);
@@ -40,12 +47,14 @@ impl Widget for Footer {
 mod tests {
     use super::*;
 
+    /// Tests that the `Footer::new` function sets the message correctly.
     #[test]
     fn test_footer_new_sets_message() {
         let footer = Footer::new("Hello, world!".to_string());
         assert_eq!(footer.message, "Hello, world!");
     }
 
+    /// Tests that `Footer::set_message` updates the message as expected.
     #[test]
     fn test_footer_set_message_updates_message() {
         let mut footer = Footer::new("Initial".to_string());
@@ -55,6 +64,7 @@ mod tests {
 
     // Rendering tests for TUI widgets are usually done with integration or snapshot tests,
     // but you can at least check that the Widget trait is implemented and doesn't panic.
+    /// Tests that rendering the `Footer` widget does not panic.
     #[test]
     fn test_footer_widget_trait_render_does_not_panic() {
         use ratatui::{layout::Rect, prelude::Buffer};
@@ -67,6 +77,7 @@ mod tests {
         footer.clone().render(area, &mut buf);
     }
 
+    /// Tests the visual output of the `Footer` widget, ensuring the top border and message are rendered correctly.
     #[test]
     fn test_footer_visual_output_with_top_border() {
         use ratatui::{layout::Rect, prelude::Buffer, style::Color};
