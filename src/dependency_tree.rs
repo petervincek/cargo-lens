@@ -1,12 +1,20 @@
+//! Dependency tree parsing and modeling utilities for Cargo-Lens.
+//!
+//! This module provides functions and data structures for parsing Cargo.lock,
+//! building a dependency tree, and traversing or rendering the dependency graph.
+//! It is used to power the dependency visualization features of the TUI.
+
 use std::{collections::HashMap, fs};
 
 use serde::Deserialize;
 
+/// `LockFile` is deserialized representation of the Cargo.toml file
 #[derive(Debug, Deserialize)]
 pub struct LockFile {
     pub package: Vec<Package>,
 }
 
+/// `Package` is deserialized representation of the dependency for the project
 #[derive(Debug, Deserialize)]
 pub struct Package {
     pub name: String,
@@ -14,23 +22,62 @@ pub struct Package {
     pub dependencies: Option<Vec<String>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+/// `DependencyMode` is tree-like structure for project's depedencies and transitive dependencies
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyNode {
     pub name: String,
     pub version: String,
     pub children: Vec<DependencyNode>,
 }
 
+/// `LabeledDependencyNode` associates `label` with `dependency_node`
+#[derive(Debug, Clone)]
+pub struct LabeledDependencyNode {
+    pub label: String,
+    pub dependency_node: DependencyNode,
+}
+
+impl LabeledDependencyNode {
+    pub fn new(label: String, dependency_node: DependencyNode) -> Self {
+        Self {
+            label,
+            dependency_node,
+        }
+    }
+}
+
+/// Deserializes a Cargo.lock file from the given path into a `LockFile` struct.
+///
+/// # Arguments
+/// * `path` - Path to the Cargo.lock file.
+///
+/// # Errors
+/// Returns an error if the file cannot be read or parsed as TOML.
 pub fn parse_lockfile(path: &str) -> anyhow::Result<LockFile> {
     let content = fs::read_to_string(path)?;
     parse_lockfile_content(&content)
 }
 
+/// Parses the content of a Cargo.lock file from a string into a `LockFile` struct.
+///
+/// # Arguments
+/// * `content` - The string content of a Cargo.lock file.
+///
+/// # Errors
+/// Returns an error if the content cannot be parsed as TOML.
 fn parse_lockfile_content(content: &str) -> anyhow::Result<LockFile> {
     let lockfile: LockFile = toml::from_str(&content)?;
     Ok(lockfile)
 }
 
+/// Builds a dependency tree starting from the given root package name.
+///
+/// # Arguments
+/// * `lockfile` - Reference to the parsed `LockFile`.
+/// * `root_name` - The name of the root package to build the tree from.
+///
+/// # Returns
+/// Returns `Some(DependencyNode)` if the root package is found, otherwise `None`.
 pub fn build_dependency_tree(lockfile: &LockFile, root_name: &str) -> Option<DependencyNode> {
     // create a map data sctructure for a quick lookup of packages
     // where the key is a tuple of (package name, package version)
@@ -66,13 +113,27 @@ fn build_node<'a>(
     }
 }
 
-pub fn dependency_tree_to_lines(node: &DependencyNode, indent: usize) -> Vec<String> {
+/// Converts a dependency tree into a flat list of labeled nodes for display.
+///
+/// # Arguments
+/// * `node` - Reference to the root `DependencyNode`.
+/// * `indent` - The indentation level (used for pretty-printing).
+///
+/// # Returns
+/// Returns a vector of `LabeledDependencyNode` with labels representing the tree structure.
+pub fn dependency_tree_to_labeled_nodes(
+    node: &DependencyNode,
+    indent: usize,
+) -> Vec<LabeledDependencyNode> {
     let indent_prefix = "  ".repeat(indent);
     let mut acc = Vec::new();
-    acc.push(format!("{}{} v{}", indent_prefix, node.name, node.version));
+    acc.push(LabeledDependencyNode::new(
+        format!("{}{} v{}", indent_prefix, node.name, node.version),
+        node.clone(),
+    ));
     for child in &node.children {
-        let lines = dependency_tree_to_lines(child, indent + 1);
-        acc.extend(lines);
+        let labeled_nodes = dependency_tree_to_labeled_nodes(child, indent + 1);
+        acc.extend(labeled_nodes);
     }
     acc
 }
@@ -206,7 +267,10 @@ mod tests {
                 },
             ],
         };
-        let lines = dependency_tree_to_lines(&node, 0);
+        let lines: Vec<String> = dependency_tree_to_labeled_nodes(&node, 0)
+            .iter()
+            .map(|labeled_node| labeled_node.label.clone())
+            .collect();
         let expected = vec!["root v1.0.0", "  child1 v0.1.0", "  child2 v0.2.0"];
         assert_eq!(lines, expected);
     }
@@ -233,7 +297,10 @@ mod tests {
                 },
             ],
         };
-        let lines = dependency_tree_to_lines(&node, 0);
+        let lines: Vec<String> = dependency_tree_to_labeled_nodes(&node, 0)
+            .iter()
+            .map(|labeled_node| labeled_node.label.clone())
+            .collect();
         let expected = vec![
             "root v1.0.0",
             "  child1 v0.1.0",
@@ -250,7 +317,10 @@ mod tests {
             version: "9.9.9".to_string(),
             children: vec![],
         };
-        let lines = dependency_tree_to_lines(&node, 0);
+        let lines: Vec<String> = dependency_tree_to_labeled_nodes(&node, 0)
+            .iter()
+            .map(|labeled_node| labeled_node.label.clone())
+            .collect();
         let expected = vec!["only v9.9.9"];
         assert_eq!(lines, expected);
     }
