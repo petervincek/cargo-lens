@@ -126,3 +126,139 @@ impl EventHandler<(), AppPage> for Menu {
         Ok(ControlFlow::Continue(self.current_page.clone()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use std::ops::ControlFlow;
+
+    /// Tests that `Menu::new` sets the initial state correctly.
+    #[test]
+    fn test_menu_new_sets_initial_state() {
+        let items = vec![
+            AppPage::MenuPage("Menu".to_string()),
+            AppPage::DependencyPage("Deps".to_string()),
+        ];
+        let menu = Menu::new(items.clone());
+        assert_eq!(menu.selected, 0);
+        assert_eq!(menu.current_page, items[0]);
+        assert_eq!(menu.menu_items, items);
+    }
+
+    /// Tests that `Menu::reset` resets selection and current page.
+    #[test]
+    fn test_menu_reset_resets_selection_and_page() {
+        let items = vec![
+            AppPage::MenuPage("Menu".to_string()),
+            AppPage::DependencyPage("Deps".to_string()),
+        ];
+        let mut menu = Menu::new(items.clone());
+        menu.selected = 1;
+        menu.current_page = items[1].clone();
+        menu.reset();
+        assert_eq!(menu.selected, 0);
+        assert_eq!(menu.current_page, items[0]);
+    }
+
+    /// Tests that `get_event_controls` returns the expected controls.
+    #[test]
+    fn test_menu_get_event_controls() {
+        let items = vec![AppPage::MenuPage("Menu".to_string())];
+        let menu = Menu::new(items);
+        let controls = menu.get_event_controls();
+        assert!(controls.iter().any(|(_, desc)| desc == "Move Up"));
+        assert!(controls.iter().any(|(_, desc)| desc == "Move Down"));
+        assert!(
+            controls
+                .iter()
+                .any(|(_, desc)| desc == "Confirm the selected option")
+        );
+    }
+
+    /// Tests that moving up does not go below 0 and moving down does not go past the last item.
+    #[test]
+    fn test_menu_handle_event_up_down_bounds() {
+        let items = vec![
+            AppPage::MenuPage("A".to_string()),
+            AppPage::MenuPage("B".to_string()),
+        ];
+        let mut menu = Menu::new(items.clone());
+        // Move down
+        let _ = menu.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Down,
+            KeyModifiers::empty(),
+        )));
+        assert_eq!(menu.selected, 1);
+        // Move down again (should not go past end)
+        let _ = menu.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Down,
+            KeyModifiers::empty(),
+        )));
+        assert_eq!(menu.selected, 1);
+        // Move up
+        let _ = menu.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Up,
+            KeyModifiers::empty(),
+        )));
+        assert_eq!(menu.selected, 0);
+        // Move up again (should not go below 0)
+        let _ = menu.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Up,
+            KeyModifiers::empty(),
+        )));
+        assert_eq!(menu.selected, 0);
+    }
+
+    /// Tests that pressing Enter sets the current page to the selected item.
+    #[test]
+    fn test_menu_handle_event_enter_sets_current_page() {
+        let items = vec![
+            AppPage::MenuPage("A".to_string()),
+            AppPage::DependencyPage("B".to_string()),
+        ];
+        let mut menu = Menu::new(items.clone());
+        // Move down to second item
+        let _ = menu.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Down,
+            KeyModifiers::empty(),
+        )));
+        assert_eq!(menu.selected, 1);
+        // Press Enter
+        let _ = menu.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Enter,
+            KeyModifiers::empty(),
+        )));
+        assert_eq!(menu.current_page, items[1]);
+    }
+
+    /// Tests that handle_event returns ControlFlow::Continue with the current page.
+    #[test]
+    fn test_menu_handle_event_returns_control_flow_continue() {
+        let items = vec![AppPage::MenuPage("A".to_string())];
+        let mut menu = Menu::new(items.clone());
+        let result = menu
+            .handle_event(Event::Key(KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::empty(),
+            )))
+            .unwrap();
+        match result {
+            ControlFlow::Continue(page) => assert_eq!(page, items[0]),
+            _ => panic!("Expected ControlFlow::Continue"),
+        }
+    }
+
+    // Rendering tests for TUI widgets are usually done with integration or snapshot tests,
+    // but you can at least check that the Widget trait is implemented and doesn't panic.
+    /// Tests that rendering the `Menu` widget does not panic.
+    #[test]
+    fn test_menu_widget_trait_render_does_not_panic() {
+        use ratatui::{layout::Rect, prelude::Buffer};
+        let items = vec![AppPage::MenuPage("A".to_string())];
+        let menu = Menu::new(items);
+        let area = Rect::new(0, 0, 10, 2);
+        let mut buf = Buffer::empty(area);
+        menu.render(area, &mut buf);
+    }
+}
