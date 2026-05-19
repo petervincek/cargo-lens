@@ -1,22 +1,37 @@
-use crossterm::event::{Event, KeyCode, KeyEvent};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
 /// creates a helper navigation message/instruction for the purpose of being displayed
 pub fn create_navigation_message(event_controls: Vec<(Event, String)>) -> String {
     let mut parts = Vec::new();
     for (event, desc) in event_controls {
         let key_str = match event {
-            Event::Key(KeyEvent { code, .. }) => match code {
-                KeyCode::Char(c) => format!("'{}'", c),
-                KeyCode::Enter => "Enter".to_string(),
-                KeyCode::Esc => "Esc".to_string(),
-                KeyCode::Tab => "Tab".to_string(),
-                KeyCode::Backspace => "Backspace".to_string(),
-                KeyCode::Left => "←".to_string(),
-                KeyCode::Right => "→".to_string(),
-                KeyCode::Up => "↑".to_string(),
-                KeyCode::Down => "↓".to_string(),
-                other => format!("{:?}", other),
-            },
+            Event::Key(KeyEvent {
+                code, modifiers, ..
+            }) => {
+                let mut mod_str = String::new();
+                if modifiers.contains(KeyModifiers::CONTROL) {
+                    mod_str.push_str("Ctrl+");
+                }
+                if modifiers.contains(KeyModifiers::ALT) {
+                    mod_str.push_str("Alt+");
+                }
+                if modifiers.contains(KeyModifiers::SHIFT) {
+                    mod_str.push_str("Shift+");
+                }
+                let key = match code {
+                    KeyCode::Char(c) => format!("'{}'", c),
+                    KeyCode::Enter => "Enter".to_string(),
+                    KeyCode::Esc => "Esc".to_string(),
+                    KeyCode::Tab => "Tab".to_string(),
+                    KeyCode::Backspace => "Backspace".to_string(),
+                    KeyCode::Left => "←".to_string(),
+                    KeyCode::Right => "→".to_string(),
+                    KeyCode::Up => "↑".to_string(),
+                    KeyCode::Down => "↓".to_string(),
+                    other => format!("{:?}", other),
+                };
+                format!("{}{}", mod_str, key)
+            }
             // You can add more event types if needed
             _ => format!("{:?}", event),
         };
@@ -121,5 +136,56 @@ mod tests {
     fn test_empty_input() {
         let msg = create_navigation_message(vec![]);
         assert_eq!(msg, "");
+    }
+
+    #[test]
+    fn test_ctrl_modifier() {
+        let msg = create_navigation_message(vec![(
+            Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+            "Copy".to_string(),
+        )]);
+        assert_eq!(msg, "Ctrl+'c': Copy");
+    }
+
+    #[test]
+    fn test_alt_modifier() {
+        let msg = create_navigation_message(vec![(
+            Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+            "Alt Select".to_string(),
+        )]);
+        assert_eq!(msg, "Alt+Enter: Alt Select");
+    }
+
+    #[test]
+    fn test_shift_modifier() {
+        let msg = create_navigation_message(vec![(
+            Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT)),
+            "Shift Tab".to_string(),
+        )]);
+        assert_eq!(msg, "Shift+Tab: Shift Tab");
+    }
+
+    #[test]
+    fn test_multiple_modifiers() {
+        let msg = create_navigation_message(vec![(
+            Event::Key(KeyEvent::new(
+                KeyCode::Char('x'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT,
+            )),
+            "Special".to_string(),
+        )]);
+        assert_eq!(msg, "Ctrl+Alt+'x': Special");
+    }
+
+    #[test]
+    fn test_all_modifiers() {
+        let msg = create_navigation_message(vec![(
+            Event::Key(KeyEvent::new(
+                KeyCode::Char('z'),
+                KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SHIFT,
+            )),
+            "Super Special".to_string(),
+        )]);
+        assert_eq!(msg, "Ctrl+Alt+Shift+'z': Super Special");
     }
 }

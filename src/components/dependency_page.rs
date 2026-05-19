@@ -10,10 +10,16 @@ use ratatui::{
 use tracing::debug;
 
 use crate::{
-    components::common::EventHandler,
+    components::{common::EventHandler, input::TextInput},
     dependency_tree::{self, LabeledDependencyNode, dependency_tree_to_labeled_nodes},
     service::crates::{CrateFetchedData, Crates},
 };
+
+#[derive(Debug)]
+enum DependencyPageState {
+    Browse,
+    Search,
+}
 
 /// The `DependencyPage` struct represents the TUI page for displaying and interacting with
 /// the dependency tree and crate details. It manages the list of dependencies, selection state,
@@ -21,9 +27,13 @@ use crate::{
 #[derive(Debug)]
 pub struct DependencyPage {
     crates_service: Arc<Crates>,
+    all_project_dependencies: Vec<LabeledDependencyNode>,
     dependencies: Vec<LabeledDependencyNode>,
     selected: usize,
     crate_detail: Option<CrateFetchedData>,
+    page_state: DependencyPageState,
+    search_text_input_widget: TextInput,
+    search_text: Option<String>,
 }
 
 impl DependencyPage {
@@ -39,16 +49,24 @@ impl DependencyPage {
             let dependencies = dependency_tree_to_labeled_nodes(&dep_node, 0);
             Self {
                 crates_service,
+                all_project_dependencies: dependencies.clone(),
                 dependencies: dependencies,
                 selected: 0,
                 crate_detail: None,
+                page_state: DependencyPageState::Browse,
+                search_text_input_widget: TextInput::new(String::from("Search")),
+                search_text: None,
             }
         } else {
             Self {
                 crates_service,
+                all_project_dependencies: vec![],
                 dependencies: vec![],
                 selected: 0,
                 crate_detail: None,
+                page_state: DependencyPageState::Browse,
+                search_text_input_widget: TextInput::new(String::from("Search")),
+                search_text: None,
             }
         }
     }
@@ -60,6 +78,10 @@ impl DependencyPage {
     pub fn set_crate_data(&mut self, crate_fetched_data: CrateFetchedData) {
         self.crate_detail = Some(crate_fetched_data);
     }
+
+    fn set_page_state(&mut self, page_state: DependencyPageState) {
+        self.page_state = page_state;
+    }
 }
 
 impl Widget for &DependencyPage {
@@ -68,9 +90,31 @@ impl Widget for &DependencyPage {
     where
         Self: Sized,
     {
-        // prepare the layout
-        let layout = Layout::horizontal([Constraint::Fill(3), Constraint::Fill(6)]);
-        let [list_area, detail_area] = area.layout(&layout);
+        // based on the page_state (Search,Browse) render the search input widget
+        // and prepare the layout
+        let (list_area, detail_area) = match self.page_state {
+            DependencyPageState::Search => {
+                // prepare the layout
+                let vertical_layout =
+                    Layout::vertical([Constraint::Length(3), Constraint::Fill(1)]);
+                let first_row_layout = Layout::horizontal([Constraint::Fill(1)]);
+                let second_row_layout =
+                    Layout::horizontal([Constraint::Fill(3), Constraint::Fill(6)]);
+
+                let [first_row_area, second_row_area] = area.layout(&vertical_layout);
+                let [search_area] = first_row_area.layout(&first_row_layout);
+                let [list_area, detail_area] = second_row_area.layout(&second_row_layout);
+
+                self.search_text_input_widget.render(search_area, buf);
+                (list_area, detail_area)
+            }
+            DependencyPageState::Browse => {
+                // prepare the layout
+                let layout = Layout::horizontal([Constraint::Fill(3), Constraint::Fill(6)]);
+                let [list_area, detail_area] = area.layout(&layout);
+                (list_area, detail_area)
+            }
+        };
 
         // create the list items from our dependencies (labeled dependencies, use the label for rendering)
         let list_items: Vec<ListItem> = self
@@ -172,45 +216,230 @@ impl EventHandler<(), ()> for DependencyPage {
             Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::empty())),
             String::from("Confirm the selection of dependency"),
         ));
+        event_controls.push((
+            Event::Key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)),
+            String::from("Toggle search"),
+        ));
         event_controls
     }
     /// Handles keyboard events for navigation and selection in the dependency page.
     fn handle_event(&mut self, event: Event) -> Result<ControlFlow<(), ()>> {
         match event {
-            Event::Key(key_event) => match key_event.code {
-                KeyCode::Esc => {
-                    // return from the widget/page
-                    // so do not return anything, just signal that we are done with this page
-                    return Ok(ControlFlow::Break(()));
-                }
-                KeyCode::Up => {
-                    if self.selected > 0 {
-                        self.selected -= 1;
+            // match just key events
+            Event::Key(key_event) => {
+                match (key_event.code, key_event.modifiers, &self.page_state) {
+                    (KeyCode::Esc, _, _) => {
+                        // return from the widget/page
+                        // so do not return anything, just signal that we are done with this page
+                        return Ok(ControlFlow::Break(()));
                     }
-                }
-                KeyCode::Down => {
-                    if self.selected + 1 < self.dependencies.len() {
-                        self.selected += 1;
+                    (KeyCode::Up, _, DependencyPageState::Browse) => {
+                        if self.selected > 0 {
+                            self.selected -= 1;
+                        }
                     }
-                }
-                KeyCode::Enter => {
-                    if !self.dependencies.is_empty() {
-                        // Show detail view for self.dependencies[self.selected]
-                        let selected_dependency = &self.dependencies[self.selected];
-                        debug!(
-                            "Confirming the selected dependency: {}",
-                            selected_dependency.label.trim()
-                        );
-                        let _join_handle = self.crates_service.fetch_dependency(
-                            &selected_dependency.dependency_node.name,
-                            &selected_dependency.dependency_node.version,
-                        );
+                    (KeyCode::Down, _, DependencyPageState::Browse) => {
+                        if self.selected + 1 < self.dependencies.len() {
+                            self.selected += 1;
+                        }
                     }
+                    (KeyCode::Enter, _, DependencyPageState::Browse) => {
+                        if !self.dependencies.is_empty() {
+                            // Show detail view for self.dependencies[self.selected]
+                            let selected_dependency = &self.dependencies[self.selected];
+                            debug!(
+                                "Confirming the selected dependency: {}",
+                                selected_dependency.label.trim()
+                            );
+                            let _join_handle = self.crates_service.fetch_dependency(
+                                &selected_dependency.dependency_node.name,
+                                &selected_dependency.dependency_node.version,
+                            );
+                        }
+                    }
+                    (KeyCode::Char('s'), KeyModifiers::CONTROL, _) => {
+                        // toggle search
+                        self.set_page_state(match self.page_state {
+                            DependencyPageState::Browse => DependencyPageState::Search,
+                            DependencyPageState::Search => DependencyPageState::Browse,
+                        });
+                    }
+                    (_, _, DependencyPageState::Search) => {
+                        // propagate/delegate any other event to the search text input widget
+                        if let ControlFlow::Break(Some(text_input)) =
+                            self.search_text_input_widget.handle_event(event)?
+                        {
+                            debug!(
+                                "text_input: '{:?}' provided from the seach text input widget",
+                                text_input
+                            );
+                            // reset the selection, there will be probably some filtering done based on the provided text_input
+                            // selected index can be invalid
+                            self.selected = 0;
+                            if text_input.is_empty() {
+                                self.search_text = None;
+                                self.dependencies = self.all_project_dependencies.clone();
+                            } else {
+                                self.search_text = Some(text_input.clone());
+                                let filtered_dependencies: Vec<LabeledDependencyNode> = self
+                                    .all_project_dependencies
+                                    .iter()
+                                    .filter(|labeled_node| {
+                                        labeled_node.label.clone().contains(&text_input)
+                                    })
+                                    .map(|labeled_node| labeled_node.clone())
+                                    .collect();
+                                self.dependencies = filtered_dependencies;
+                            }
+                            // switch back to the Browse state
+                            self.page_state = DependencyPageState::Browse;
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             _ => {}
         }
         Ok(ControlFlow::Continue(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::crates::{
+        CrateFetchedData, CrateInfo, CrateResponse, CrateVersionMetadata,
+    };
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::{layout::Rect, prelude::Buffer};
+    use std::ops::ControlFlow;
+    use std::sync::Arc;
+
+    fn dummy_crates() -> Arc<Crates> {
+        Arc::new(Crates::with_base_url(
+            tokio::sync::mpsc::channel(1).0,
+            "http://localhost".to_string(),
+        ))
+    }
+
+    #[test]
+    fn test_dependency_page_new_initializes_state() {
+        let page = DependencyPage::new(dummy_crates());
+        assert_eq!(page.selected, 0);
+        assert!(matches!(page.page_state, DependencyPageState::Browse));
+        assert_eq!(page.search_text_input_widget.get_buffer(), "Search");
+    }
+
+    #[test]
+    fn test_set_crate_data_sets_detail() {
+        let mut page = DependencyPage::new(dummy_crates());
+        let crate_info = CrateInfo {
+            id: "foo".to_string(),
+            name: "foo".to_string(),
+            keywords: vec!["bar".to_string()],
+            categories: vec!["baz".to_string()],
+            max_stable_version: "1.0.0".to_string(),
+            description: Some("desc".to_string()),
+            homepage: Some("https://homepage".to_string()),
+            documentation: Some("https://docs".to_string()),
+            repository: Some("https://repo".to_string()),
+        };
+        let crate_response = CrateResponse {
+            krate: crate_info,
+            versions: vec![CrateVersionMetadata {
+                id: 1,
+                num: "1.0.0".to_string(),
+            }],
+        };
+        let data = CrateFetchedData::new(crate_response, "foo".to_string(), "1.0.0".to_string());
+        page.set_crate_data(data.clone());
+        assert!(page.crate_detail.is_some());
+        assert_eq!(
+            page.crate_detail.as_ref().unwrap().requested_dep_name,
+            "foo"
+        );
+    }
+
+    #[test]
+    fn test_set_page_state() {
+        let mut page = DependencyPage::new(dummy_crates());
+        page.set_page_state(DependencyPageState::Search);
+        assert!(matches!(page.page_state, DependencyPageState::Search));
+        page.set_page_state(DependencyPageState::Browse);
+        assert!(matches!(page.page_state, DependencyPageState::Browse));
+    }
+
+    #[test]
+    fn test_render_does_not_panic() {
+        let page = DependencyPage::new(dummy_crates());
+        let area = Rect::new(0, 0, 80, 24);
+        let mut buf = Buffer::empty(area);
+        (&page).render(area, &mut buf);
+    }
+
+    #[test]
+    fn test_handle_event_toggle_search() {
+        let mut page = DependencyPage::new(dummy_crates());
+        assert!(matches!(page.page_state, DependencyPageState::Browse));
+        let _ = page.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('s'),
+            KeyModifiers::CONTROL,
+        )));
+        assert!(matches!(page.page_state, DependencyPageState::Search));
+        let _ = page.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('s'),
+            KeyModifiers::CONTROL,
+        )));
+        assert!(matches!(page.page_state, DependencyPageState::Browse));
+    }
+
+    #[test]
+    fn test_handle_event_up_down_selection() {
+        let mut page = DependencyPage::new(dummy_crates());
+        // Add dummy dependencies for navigation
+        page.dependencies = vec![
+            LabeledDependencyNode {
+                label: "A".to_string(),
+                dependency_node: crate::dependency_tree::DependencyNode {
+                    name: "a".to_string(),
+                    version: "1.0.0".to_string(),
+                    children: vec![],
+                },
+            },
+            LabeledDependencyNode {
+                label: "B".to_string(),
+                dependency_node: crate::dependency_tree::DependencyNode {
+                    name: "b".to_string(),
+                    version: "1.0.0".to_string(),
+                    children: vec![],
+                },
+            },
+        ];
+        page.selected = 1;
+        let _ = page.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Up,
+            KeyModifiers::empty(),
+        )));
+        assert_eq!(page.selected, 0);
+        let _ = page.handle_event(Event::Key(KeyEvent::new(
+            KeyCode::Down,
+            KeyModifiers::empty(),
+        )));
+        assert_eq!(page.selected, 1);
+    }
+
+    #[test]
+    fn test_handle_event_esc_returns_break() {
+        let mut page = DependencyPage::new(dummy_crates());
+        let result = page
+            .handle_event(Event::Key(KeyEvent::new(
+                KeyCode::Esc,
+                KeyModifiers::empty(),
+            )))
+            .unwrap();
+        match result {
+            ControlFlow::Break(()) => {}
+            _ => panic!("Expected ControlFlow::Break"),
+        }
     }
 }
