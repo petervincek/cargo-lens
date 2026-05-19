@@ -1,6 +1,6 @@
 use std::io;
 
-use cargo_lens::app::CargoLensApp;
+use cargo_lens::{app::CargoLensApp, logging::logging::setup_tracing_logger};
 use color_eyre::eyre::Result;
 use crossterm::{
     event::{DisableMouseCapture, EnableMouseCapture},
@@ -8,8 +8,15 @@ use crossterm::{
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
+use tracing::info;
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
+    // setup logger/tracing, guard can not be dropped, it needs to life for the duration of the run
+    // of this application
+    let _guard = setup_tracing_logger();
+    info!("Starting the CargoLens TUI application");
+
     color_eyre::install()?; // install error handler for pretty error reports
     enable_raw_mode()?; // in raw mode input is sent directly to the app (no line buffering, no echo)
 
