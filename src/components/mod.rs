@@ -5,3 +5,4 @@ pub mod header;
 pub mod input;
 pub mod menu;
 pub mod quote_card;
+pub mod quote_page;

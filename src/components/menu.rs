@@ -50,6 +50,7 @@ impl Widget for &Menu {
             .map(|menu_item| match menu_item {
                 AppPage::MenuPage(label) => ListItem::new(label.clone()),
                 AppPage::DependencyPage(label) => ListItem::new(label.clone()),
+                AppPage::QuotePage(label) => ListItem::new(label.clone()),
             })
             .collect();
 

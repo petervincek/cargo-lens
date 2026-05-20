@@ -16,11 +16,12 @@ use tracing::{debug, error};
 use crate::{
     components::{
         common::EventHandler, dependency_page::DependencyPage, footer::Footer, header::Header,
-        menu::Menu,
+        menu::Menu, quote_page::QuotePage,
     },
     service::{
         crates::{CrateFetchedData, Crates, CratesError},
         event_bus::EventBus,
+        quote::{Quote, QuoteData, QuoteError},
     },
     utils::format::create_navigation_message,
 };
@@ -31,6 +32,7 @@ use crate::{
 #[derive(Debug)]
 pub enum AppEvent {
     CrateFetched(Result<CrateFetchedData, CratesError>),
+    QuoteFetched(Result<QuoteData, QuoteError>),
 }
 
 /// `AppPage` enum represents all the application state (pages)
@@ -40,6 +42,7 @@ pub enum AppEvent {
 pub enum AppPage {
     MenuPage(String),
     DependencyPage(String),
+    QuotePage(String),
 }
 
 /// `CargoLensApp` is the structure that represents the entry point for
@@ -51,6 +54,7 @@ pub struct CargoLensApp {
     footer: Footer,
     menu_page: Menu,
     dependency_page: Arc<Mutex<DependencyPage>>,
+    quote_page: Arc<Mutex<QuotePage>>,
     event_bus: EventBus<AppEvent>,
     current_page: AppPage,
     footer_messages: HashMap<AppPage, String>,
@@ -70,7 +74,12 @@ impl CargoLensApp {
         // create the Menu page
         let menu_app_page = AppPage::MenuPage(String::from("Menu"));
         let dependency_app_page = AppPage::DependencyPage(String::from("Dependency Page"));
-        let menu_page = Menu::new(vec![menu_app_page.clone(), dependency_app_page.clone()]);
+        let quote_app_page = AppPage::QuotePage(String::from("Quote of The Day Page"));
+        let menu_page = Menu::new(vec![
+            menu_app_page.clone(),
+            dependency_app_page.clone(),
+            quote_app_page.clone(),
+        ]);
 
         // prepare the async communication channels (to exchange data from async operations between threads)
         // create the event bus
@@ -99,16 +108,44 @@ impl CargoLensApp {
                             }
                         }
                     }
+                    _ => {}
                 }
                 Ok(())
             }
         }));
 
+        // create another event/message specific channel for async communication
+        let (tx, register_handler) = event_bus.create_channel();
+        let quote_service = Arc::new(Quote::new(tx));
+        let quote_page = Arc::new(Mutex::new(QuotePage::new(quote_service)));
+        register_handler(Box::new({
+            let quote_page = Arc::clone(&quote_page);
+            move |app_event| {
+                match app_event {
+                    AppEvent::QuoteFetched(result) => match result {
+                        Ok(quote_data) => {
+                            debug!("Received quote data: {:?}", quote_data);
+                            let mut page = quote_page.lock().unwrap();
+                            page.update_quote_data(quote_data);
+                        }
+                        Err(err) => {
+                            error!("Error fetching quote data: {:?}", err);
+                        }
+                    },
+                    _ => {}
+                }
+                Ok(())
+            }
+        }));
+
+        let footer_message_quote_page =
+            create_navigation_message(quote_page.lock().unwrap().get_event_controls());
         let footer_message_dep_page =
             create_navigation_message(dependency_page.lock().unwrap().get_event_controls());
         let footer_message_menu_page = create_navigation_message(menu_page.get_event_controls());
         let mut footer_messages: HashMap<AppPage, String> = HashMap::new();
-        footer_messages.insert(dependency_app_page.clone(), footer_message_dep_page);
+        footer_messages.insert(quote_app_page, footer_message_quote_page);
+        footer_messages.insert(dependency_app_page, footer_message_dep_page);
         footer_messages.insert(menu_app_page.clone(), footer_message_menu_page);
 
         // prepare the TUI layout for different widgets/components
@@ -123,6 +160,7 @@ impl CargoLensApp {
             footer: Footer::new(String::from("Navigation controls placeholder")),
             menu_page: menu_page,
             dependency_page: dependency_page,
+            quote_page: quote_page,
             event_bus: event_bus,
             current_page: menu_app_page,
             footer_messages: footer_messages,
@@ -174,6 +212,11 @@ impl CargoLensApp {
                 f.render_widget(&*page, main_area);
                 f.render_widget(&self.footer, footer_area);
             }
+            AppPage::QuotePage(_) => {
+                let page = self.quote_page.lock().unwrap();
+                f.render_widget(&*page, main_area);
+                f.render_widget(&self.footer, footer_area);
+            }
         }
     }
 
@@ -188,6 +231,9 @@ impl CargoLensApp {
                     AppPage::MenuPage(_) => return self.handle_menu_page(current_event, key),
                     AppPage::DependencyPage(_) => {
                         return self.handle_dependency_page(current_event, key);
+                    }
+                    AppPage::QuotePage(_) => {
+                        return self.handle_quote_page(current_event, key);
                     }
                 }
             }
@@ -215,6 +261,21 @@ impl CargoLensApp {
             return Ok(Quit::Yes);
         }
         let mut page = self.dependency_page.lock().unwrap();
+        if let ControlFlow::Break(_) = page.handle_event(current_event)? {
+            // if we receive break, that means we are done with this page, reset the menu page
+            // and go back to the menu
+            self.menu_page.reset();
+            self.current_page = AppPage::MenuPage(String::from("Menu"));
+        }
+        Ok(Quit::No)
+    }
+
+    /// terminal event handler for page `AppPage::QuotePage`
+    fn handle_quote_page(&mut self, current_event: Event, key: KeyEvent) -> Result<Quit> {
+        if key.code == KeyCode::Char('q') {
+            return Ok(Quit::Yes);
+        }
+        let mut page = self.quote_page.lock().unwrap();
         if let ControlFlow::Break(_) = page.handle_event(current_event)? {
             // if we receive break, that means we are done with this page, reset the menu page
             // and go back to the menu
