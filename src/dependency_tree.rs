@@ -6,9 +6,10 @@
 
 use std::{collections::HashMap, fs};
 
+use anyhow::Context;
 use serde::Deserialize;
 
-/// `LockFile` is deserialized representation of the Cargo.toml file
+/// `LockFile` is deserialized representation of the Cargo.lock file
 #[derive(Debug, Deserialize)]
 pub struct LockFile {
     pub package: Vec<Package>,
@@ -22,7 +23,18 @@ pub struct Package {
     pub dependencies: Option<Vec<String>>,
 }
 
-/// `DependencyMode` is tree-like structure for project's depedencies and transitive dependencies
+/// Minimal struct for extracting the package name from Cargo.toml
+#[derive(Deserialize)]
+struct CargoToml {
+    package: CargoPackage,
+}
+
+#[derive(Deserialize)]
+struct CargoPackage {
+    name: String,
+}
+
+/// `DependencyNode` is tree-like structure for project's dependencies and transitive dependencies
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyNode {
     pub name: String,
@@ -54,7 +66,7 @@ impl LabeledDependencyNode {
 /// # Errors
 /// Returns an error if the file cannot be read or parsed as TOML.
 pub fn parse_lockfile(path: &str) -> anyhow::Result<LockFile> {
-    let content = fs::read_to_string(path)?;
+    let content = fs::read_to_string(format!("{}/Cargo.lock", path.trim_end_matches('/')))?;
     parse_lockfile_content(&content)
 }
 
@@ -68,6 +80,17 @@ pub fn parse_lockfile(path: &str) -> anyhow::Result<LockFile> {
 fn parse_lockfile_content(content: &str) -> anyhow::Result<LockFile> {
     let lockfile: LockFile = toml::from_str(&content)?;
     Ok(lockfile)
+}
+
+/// Parse the root package name from a Cargo.toml file at the given path.
+/// `project_path` should be the directory containing Cargo.toml.
+pub fn parse_root_package_name_from_toml(project_path: &str) -> anyhow::Result<String> {
+    let toml_path = format!("{}/Cargo.toml", project_path.trim_end_matches('/'));
+    let content =
+        fs::read_to_string(&toml_path).with_context(|| format!("Failed to read {}", toml_path))?;
+    let cargo_toml: CargoToml =
+        toml::from_str(&content).with_context(|| format!("Failed to parse {}", toml_path))?;
+    Ok(cargo_toml.package.name)
 }
 
 /// Builds a dependency tree starting from the given root package name.
@@ -98,10 +121,16 @@ fn build_node<'a>(
     let mut children = Vec::new();
     if let Some(deps) = &pkg.dependencies {
         for dep_name in deps {
-            if let Some((_, dep_pkg)) = cache_map
-                .iter()
-                .find(|((name, _version), _package)| name == dep_name)
-            {
+            let mut split_parts = dep_name.split_whitespace();
+            let dep_name = split_parts.next().unwrap();
+            let dep_version = split_parts.next();
+            if let Some((_, dep_pkg)) = cache_map.iter().find(|((name, version), _package)| {
+                if let Some(dep_version) = dep_version {
+                    name == dep_name && version == dep_version
+                } else {
+                    name == dep_name
+                }
+            }) {
                 children.push(build_node(dep_pkg, cache_map));
             }
         }

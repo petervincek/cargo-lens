@@ -10,6 +10,22 @@ use crossterm::{
 use ratatui::{Terminal, backend::CrosstermBackend};
 use tracing::info;
 
+/// RAII guard to ensure clean up and restoration of the terminal
+/// even in cases of early, unexpected and panic outcomes
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        let _ = crossterm::terminal::disable_raw_mode();
+        let mut stdout = std::io::stdout();
+        let _ = crossterm::execute!(
+            stdout,
+            crossterm::terminal::LeaveAlternateScreen,
+            crossterm::event::DisableMouseCapture
+        );
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // setup logger/tracing, guard can not be dropped, it needs to life for the duration of the run
@@ -19,6 +35,7 @@ async fn main() -> Result<()> {
 
     color_eyre::install()?; // install error handler for pretty error reports
     enable_raw_mode()?; // in raw mode input is sent directly to the app (no line buffering, no echo)
+    let _terminal_guard = TerminalGuard; // terminal guard to ensure terminal restoration
 
     // prepare the terminal and backend
     let mut stdout = io::stdout(); // get handler to STDOUT

@@ -11,7 +11,10 @@ use tracing::debug;
 
 use crate::{
     components::{common::EventHandler, input::TextInput},
-    dependency_tree::{self, LabeledDependencyNode, dependency_tree_to_labeled_nodes},
+    dependency_tree::{
+        self, LabeledDependencyNode, dependency_tree_to_labeled_nodes,
+        parse_root_package_name_from_toml,
+    },
     service::crates::{CrateFetchedData, Crates},
 };
 
@@ -41,13 +44,13 @@ impl DependencyPage {
     ///
     /// # Arguments
     /// * `crates_service` - Shared reference to the Crates service for async API calls.
-    pub fn new(crates_service: Arc<Crates>) -> Self {
-        let lock_file =
-            dependency_tree::parse_lockfile("Cargo.lock").expect("Expecting to get the lockfile");
-        let maybe_dep_node = dependency_tree::build_dependency_tree(&lock_file, "cargo-lens");
+    pub fn new(crates_service: Arc<Crates>, project_path: &str) -> anyhow::Result<Self> {
+        let lock_file = dependency_tree::parse_lockfile(project_path)?;
+        let root_name = parse_root_package_name_from_toml(project_path)?;
+        let maybe_dep_node = dependency_tree::build_dependency_tree(&lock_file, &root_name);
         if let Some(dep_node) = maybe_dep_node {
             let dependencies = dependency_tree_to_labeled_nodes(&dep_node, 0);
-            Self {
+            Ok(Self {
                 crates_service,
                 all_project_dependencies: dependencies.clone(),
                 dependencies: dependencies,
@@ -56,9 +59,9 @@ impl DependencyPage {
                 page_state: DependencyPageState::Browse,
                 search_text_input_widget: TextInput::new(String::from("Search")),
                 search_text: None,
-            }
+            })
         } else {
-            Self {
+            Ok(Self {
                 crates_service,
                 all_project_dependencies: vec![],
                 dependencies: vec![],
@@ -67,7 +70,7 @@ impl DependencyPage {
                 page_state: DependencyPageState::Browse,
                 search_text_input_widget: TextInput::new(String::from("Search")),
                 search_text: None,
-            }
+            })
         }
     }
 
@@ -324,7 +327,7 @@ mod tests {
 
     #[test]
     fn test_dependency_page_new_initializes_state() {
-        let page = DependencyPage::new(dummy_crates());
+        let page = DependencyPage::new(dummy_crates(), ".").unwrap();
         assert_eq!(page.selected, 0);
         assert!(matches!(page.page_state, DependencyPageState::Browse));
         assert_eq!(page.search_text_input_widget.get_buffer(), "Search");
@@ -332,7 +335,7 @@ mod tests {
 
     #[test]
     fn test_set_crate_data_sets_detail() {
-        let mut page = DependencyPage::new(dummy_crates());
+        let mut page = DependencyPage::new(dummy_crates(), ".").unwrap();
         let crate_info = CrateInfo {
             id: "foo".to_string(),
             name: "foo".to_string(),
@@ -362,7 +365,7 @@ mod tests {
 
     #[test]
     fn test_set_page_state() {
-        let mut page = DependencyPage::new(dummy_crates());
+        let mut page = DependencyPage::new(dummy_crates(), ".").unwrap();
         page.set_page_state(DependencyPageState::Search);
         assert!(matches!(page.page_state, DependencyPageState::Search));
         page.set_page_state(DependencyPageState::Browse);
@@ -371,7 +374,7 @@ mod tests {
 
     #[test]
     fn test_render_does_not_panic() {
-        let page = DependencyPage::new(dummy_crates());
+        let page = DependencyPage::new(dummy_crates(), ".").unwrap();
         let area = Rect::new(0, 0, 80, 24);
         let mut buf = Buffer::empty(area);
         (&page).render(area, &mut buf);
@@ -379,7 +382,7 @@ mod tests {
 
     #[test]
     fn test_handle_event_toggle_search() {
-        let mut page = DependencyPage::new(dummy_crates());
+        let mut page = DependencyPage::new(dummy_crates(), ".").unwrap();
         assert!(matches!(page.page_state, DependencyPageState::Browse));
         let _ = page.handle_event(Event::Key(KeyEvent::new(
             KeyCode::Char('s'),
@@ -395,7 +398,7 @@ mod tests {
 
     #[test]
     fn test_handle_event_up_down_selection() {
-        let mut page = DependencyPage::new(dummy_crates());
+        let mut page = DependencyPage::new(dummy_crates(), ".").unwrap();
         // Add dummy dependencies for navigation
         page.dependencies = vec![
             LabeledDependencyNode {
@@ -430,7 +433,7 @@ mod tests {
 
     #[test]
     fn test_handle_event_esc_returns_break() {
-        let mut page = DependencyPage::new(dummy_crates());
+        let mut page = DependencyPage::new(dummy_crates(), ".").unwrap();
         let result = page
             .handle_event(Event::Key(KeyEvent::new(
                 KeyCode::Esc,

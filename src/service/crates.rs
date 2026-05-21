@@ -120,7 +120,13 @@ impl Crates {
             let cache_key = (dep_name.clone(), dep_version.clone());
             // read lock to the cache, it will wait just in case there is write lock present
             // at this time
-            if let Some(data) = cache.read().await.get(&cache_key) {
+            let cached_value = {
+                // acquire the read lock gueard in this small scope to limit the time reserved
+                // to keep the lock closed for others
+                let read_lock_guard = cache.read().await;
+                read_lock_guard.get(&cache_key).cloned()
+            };
+            if let Some(data) = cached_value {
                 debug!("serving data from cache for key: {:?}", cache_key);
                 if let Err(send_error) = sender.send(AppEvent::CrateFetched(Ok(data.clone()))).await
                 {

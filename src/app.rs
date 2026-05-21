@@ -89,7 +89,9 @@ impl CargoLensApp {
         // inject the tx (Sender) to the crates service for async communication feature through channels
         let crates_service = Arc::new(Crates::new(tx));
         // create another dependency for CargoLensApp
-        let dependency_page = Arc::new(Mutex::new(DependencyPage::new(crates_service.clone())));
+        let dependency_page = Arc::new(Mutex::new(
+            DependencyPage::new(crates_service.clone(), ".").unwrap(),
+        ));
         // register the handler for the receiver part of the async communication
         register_handler(Box::new({
             let dependency_page = Arc::clone(&dependency_page);
