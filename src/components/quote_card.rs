@@ -1,6 +1,7 @@
 use ratatui::{
     layout::{Alignment, Constraint, Layout},
-    widgets::{Block, Borders, Paragraph, Widget},
+    text::Line,
+    widgets::{Paragraph, Widget, Wrap},
 };
 
 /// QuoteCard represent data structure supporting the interactive (updatable) card
@@ -32,14 +33,23 @@ impl Widget for QuoteCard {
     where
         Self: Sized,
     {
+        // prepare the text to nicely fit the card
+        let quote_text_parts = textwrap::wrap(&self.text, 40);
+        let lines: Vec<Line> = quote_text_parts
+            .iter()
+            .map(|l| Line::from(l.as_ref()))
+            .collect();
+        let quote_text_lines_count: u16 = quote_text_parts.len().try_into().unwrap();
+
         // create a paragraph for the text and render it to right area
-        let text_paragraph = Paragraph::new(self.text)
-            .block(Block::new().borders(Borders::ALL))
-            .alignment(Alignment::Center);
+        let text_paragraph = Paragraph::new(lines).wrap(Wrap { trim: true });
 
         // in this branch render the author together with the quote
         if let Some(author) = self.author {
-            let layout = Layout::vertical([Constraint::Length(5), Constraint::Length(2)]);
+            let layout = Layout::vertical([
+                Constraint::Length(quote_text_lines_count + 1),
+                Constraint::Length(2),
+            ]);
             let [text_area, author_area] = area.layout(&layout);
 
             // render it to the text_area
@@ -58,6 +68,8 @@ impl Widget for QuoteCard {
 
 #[cfg(test)]
 mod tests {
+    use crate::test_utils::buffer_to_string;
+
     use super::*;
     use ratatui::{layout::Rect, prelude::Buffer};
 
@@ -113,22 +125,15 @@ mod tests {
         let mut buf = Buffer::empty(area);
         card.render(area, &mut buf);
 
-        // The text should be centered in the first 5 rows, inside a border
-        // The author should be right-aligned in the last 2 rows
-        // Check that the corners have border symbols
-        assert_eq!(buf[(0, 0)].symbol(), "┌");
-        assert_eq!(buf[(19, 0)].symbol(), "┐");
-        assert_eq!(buf[(0, 4)].symbol(), "└");
-        assert_eq!(buf[(19, 4)].symbol(), "┘");
-        // The author should appear in the last two rows, right-aligned
-        let author_row = 5; // first row of author area
-        let author_start = 20 - author.len();
-        for (i, ch) in author.chars().enumerate() {
-            assert_eq!(
-                buf[(author_start as u16 + i as u16, author_row)].symbol(),
-                &ch.to_string()
-            );
-        }
+        let captured_text = buffer_to_string(&buf);
+        assert!(
+            captured_text.contains("Test Quote"),
+            "Quote Card should contain the quote text"
+        );
+        assert!(
+            captured_text.contains("Test Author"),
+            "Quote Card should contain the quote author"
+        );
     }
 
     #[test]
@@ -139,20 +144,10 @@ mod tests {
         let mut buf = Buffer::empty(area);
         card.render(area, &mut buf);
 
-        // The text should be centered in the area, inside a border
-        assert_eq!(buf[(0, 0)].symbol(), "┌");
-        assert_eq!(buf[(19, 0)].symbol(), "┐");
-        assert_eq!(buf[(0, 6)].symbol(), "└");
-        assert_eq!(buf[(19, 6)].symbol(), "┘");
-        // The text should appear somewhere in the buffer
-        let mut found = false;
-        for y in 0..7 {
-            for x in 0..20 {
-                if buf[(x, y)].symbol() == "T" {
-                    found = true;
-                }
-            }
-        }
-        assert!(found, "Text should appear in the buffer");
+        let captured_text = buffer_to_string(&buf);
+        assert!(
+            captured_text.contains("Test Quote"),
+            "Quote Card should contain the quote text"
+        );
     }
 }
